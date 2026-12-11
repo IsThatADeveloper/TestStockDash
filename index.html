@@ -1,0 +1,42 @@
+<!doctype html>
+<!-- Modified StockDash: minimal StockTitan-only reader. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#10151c">
+<link rel="icon" href="data:,">
+<title>StockDash | News</title>
+<style>
+:root{color-scheme:dark;--bg:#10151c;--panel:#161e28;--line:#2a3543;--text:#e6edf5;--muted:#a1adbc;--accent:#68dcb2}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,sans-serif}main{max-width:920px;margin:0 auto;padding:36px 20px}header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:24px}h1{font-size:24px;letter-spacing:-.7px;margin:0}header span,.meta,small{color:var(--muted);font-size:13px}form{display:flex;gap:8px;margin-bottom:14px}input,button{font:inherit;border:1px solid var(--line);border-radius:7px;padding:11px 14px}input{background:var(--panel);color:var(--text);flex:1;min-width:0;text-transform:uppercase;font-weight:700;letter-spacing:1px}button{cursor:pointer;background:var(--accent);color:#10251e;font-weight:750}button.secondary{background:var(--panel);color:var(--text)}button:disabled{opacity:.5;cursor:wait}a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}a:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:3px}.toolbar{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap;margin:12px 0}.panel{border:1px solid var(--line);border-radius:10px;background:var(--panel);overflow:hidden}h2{font-size:16px;margin:0;padding:13px 16px;border-bottom:1px solid var(--line)}article{padding:13px 16px;border-bottom:1px solid var(--line)}article:last-child{border:0}article a{color:var(--text);font-weight:630;display:block;margin-top:5px}time{color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}.today{color:var(--accent)}#status{padding:13px 16px;color:var(--muted);margin:0}#status:empty{display:none}#status.error{color:#ffb3ae}.note{font-size:12px;color:var(--muted);margin-top:13px} @media(max-width:480px){main{padding:22px 12px}button,input{padding:10px}header span{font-size:11px}}
+</style>
+</head>
+<body>
+<main>
+<header><h1>StockDash<span style="color:var(--accent);font-size:24px">.</span></h1><span>StockTitan only · Eastern time</span></header>
+<form id="search"><input id="ticker" aria-label="Stock ticker" placeholder="Enter ticker (SPAI)" maxlength="10" autocomplete="off" spellcheck="false" required autofocus><button type="submit">Search</button><button id="refresh" class="secondary" type="button" disabled>Refresh</button></form>
+<div class="toolbar"><div id="meta" class="meta">Enter a ticker to view recent news.</div><a id="official" target="_blank" rel="noopener noreferrer" hidden>Open ticker on StockTitan ↗</a></div>
+<section class="panel" aria-label="Stock news"><h2 id="heading">Latest news</h2><p id="status" role="status" aria-live="polite">No ticker selected.</p><div id="results"></div></section>
+<p class="note" id="note">Official RSS is delayed by at least one minute and may omit older ticker headlines. Use the StockTitan page to verify time-sensitive news. Direct mode requires StockTitan permission.</p>
+</main>
+<script>
+const $=id=>document.getElementById(id), input=$('ticker'), refresh=$('refresh'), results=$('results'), status=$('status'), official=$('official');
+const dateFmt=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:'short',day:'2-digit',year:'numeric',hour:'numeric',minute:'2-digit',second:'2-digit',hour12:true,timeZoneName:'short'});
+const dayFmt=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'});
+let selected='',controller,sequence=0;
+function message(text,error=false){status.textContent=text;status.classList.toggle('error',error)}
+function show(items){results.replaceChildren();for(const item of items){const d=new Date(item.publishedAt);const row=document.createElement('article'),time=document.createElement('time'),link=document.createElement('a');time.dateTime=item.publishedAt;time.textContent=dateFmt.format(d);if(dayFmt.format(d)===dayFmt.format(new Date()))time.className='today';link.href=item.url;link.textContent=item.title;link.target='_blank';link.rel='noopener noreferrer';row.append(time,link);results.append(row)}}
+async function search(symbol){
+ const ticker=symbol.trim().toUpperCase();if(!/^[A-Z][A-Z0-9.-]{0,9}$/.test(ticker)){message('Enter a valid ticker, e.g. SPAI.',true);return;}
+ const id=++sequence;if(controller)controller.abort();controller=new AbortController();selected=ticker;input.value=ticker;results.replaceChildren();refresh.disabled=true;
+ $('heading').textContent=ticker+' · Latest news';$('meta').textContent='Checking StockTitan…';official.href='https://www.stocktitan.net/news/'+encodeURIComponent(ticker)+'/';official.hidden=false;message('Fetching headlines…');
+ try{const res=await fetch('/api/news?ticker='+encodeURIComponent(ticker),{cache:'no-store',signal:controller.signal});const data=await res.json();if(id!==sequence)return;if(!res.ok)throw new Error(data.error||'News request failed.');
+ show(data.news);$('meta').textContent=data.source+' · '+data.news.length+' articles · Checked '+dateFmt.format(new Date(data.checkedAt));
+ $('note').textContent=data.warning ? data.warning+' RSS is delayed by at least one minute.' : data.mode==='rss'?'RSS is delayed by at least one minute and contains only recent feed entries. Missing items do not mean no news exists.':'Direct StockTitan ticker page. Publication times are shown in Eastern time. Upstream delays may still apply.';
+ message(data.news.length?(data.warning?'Direct page unavailable — RSS results below.':''):(data.mode==='rss'?'No matching headlines in the recent RSS feed. Check the ticker page for its full history.':'No headlines found.'));
+ }catch(err){if(id!==sequence||err.name==='AbortError')return;$('meta').textContent='Last request failed';$('note').textContent='No news data verified. Use the StockTitan ticker link to check directly.';message(err.message||'Unable to retrieve StockTitan news.',true);}finally{if(id===sequence)refresh.disabled=false;}
+}
+$('search').addEventListener('submit',e=>{e.preventDefault();search(input.value)});refresh.addEventListener('click',()=>{if(selected)search(selected)});
+</script>
+</body>
+</html>
